@@ -259,6 +259,314 @@ def flashcards(units):
         st.rerun()
 
 
+# ───────────────────────── 공부: 쓰면서 외우기 ─────────────────────────
+WRITE_HTML = r"""<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--fg:#31333f;--mut:#6b6f7b;--line:rgba(128,128,128,.4);--pri:#7b4fbf;--soft:rgba(123,79,191,.10);--out:#d3d3dc}
+body.dark{--fg:#fafafa;--mut:#a9aebc;--out:#4d4f5c}
+*{box-sizing:border-box}
+body{margin:0;padding:2px;font-family:"Source Sans Pro","Noto Sans KR","Malgun Gothic",sans-serif;color:var(--fg);
+ -webkit-user-select:none;user-select:none}
+#top{display:flex;justify-content:space-between;align-items:center;font-size:.88rem;color:var(--mut)}
+#stage{background:var(--soft);color:var(--pri);font-weight:700;border-radius:1rem;padding:.1rem .7rem}
+#label{font-size:1.35rem;font-weight:700;text-align:center;margin-top:.35rem}
+#sub{font-size:.92rem;color:var(--mut);text-align:center;min-height:1.2rem;margin:.1rem 0 .4rem}
+#slots{display:flex;flex-wrap:wrap;justify-content:center;gap:4px;margin-bottom:.5rem}
+.slot{width:30px;height:30px;border:1px solid var(--line);border-radius:6px;display:flex;align-items:center;
+ justify-content:center;font-size:1.15rem;font-family:"Noto Serif KR","Nanum Myeongjo","Batang",serif;color:var(--mut)}
+.slot.cur{border:2px solid var(--pri);color:var(--pri)}
+.slot.ok{background:var(--soft);color:var(--fg)}
+#pad{display:flex;flex-direction:column;align-items:center}
+.box{position:relative;border:2px solid var(--line);border-radius:10px;touch-action:none;background:rgba(128,128,128,.04)}
+.box>*{position:absolute;left:0;top:0}
+.box .glyph{width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:var(--out);
+ font-family:"Noto Serif KR","Nanum Myeongjo","Batang",serif;line-height:1}
+#msg{text-align:center;min-height:1.4rem;font-size:.92rem;color:var(--mut);margin:.35rem 0}
+#btns{display:flex;gap:6px;justify-content:center;flex-wrap:wrap}
+button{font:inherit;font-size:.95rem;padding:.4rem .85rem;border-radius:.5rem;border:1px solid var(--line);
+ background:transparent;color:var(--fg);cursor:pointer}
+button.pri{background:var(--pri);border-color:var(--pri);color:#fff}
+button:disabled{opacity:.4;cursor:default}
+.fin{text-align:center;padding:2.2rem 0;font-size:1.05rem;line-height:1.8}
+</style></head><body>
+<div id="top"><span id="prog"></span><span id="stage"></span></div>
+<div id="label"></div><div id="sub"></div><div id="slots"></div>
+<div id="pad"></div><div id="msg"></div>
+<div id="btns"><button id="bAnim">필순 보기</button><button id="bRedo">다시 쓰기</button><button id="bSkip">건너뛰기</button></div>
+<script src="https://cdn.jsdelivr.net/npm/hanzi-writer@3.7/dist/hanzi-writer.min.js"></script>
+<script>
+const DECK=__DECK__, MODE="__MODE__", THEME="__THEME__";
+const dark=THEME?THEME==="dark":matchMedia("(prefers-color-scheme: dark)").matches;
+if(dark)document.body.classList.add("dark");
+const css=n=>getComputedStyle(document.body).getPropertyValue(n).trim();
+const $=id=>document.getElementById(id), isHan=c=>/[㐀-鿿]/.test(c);
+const HINT_AFTER=3, cache={};
+let queue,done,item,chars,phases,pi,ci,writer,hard,again,token=0;
+
+function loader(ch,ok,err){
+  if(cache[ch])return ok(cache[ch]);
+  fetch("https://cdn.jsdelivr.net/npm/hanzi-writer-data@2.0/"+encodeURIComponent(ch)+".json")
+   .then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{cache[ch]=d;ok(d)}).catch(()=>err())}
+function reset(){
+  queue=DECK.map((_,i)=>i);
+  for(let i=queue.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[queue[i],queue[j]]=[queue[j],queue[i]]}
+  done=0;again=new Set();$("btns").style.display="";startItem()}
+function startItem(){
+  if(!queue.length)return finish();
+  item=DECK[queue[0]];chars=[...item.h].filter(isHan);
+  phases=MODE==="both"?["trace","recall"]:[MODE];pi=0;ci=0;hard=false;render()}
+function render(){
+  const ph=phases[pi];
+  $("prog").textContent="외운 것 "+done+" / "+DECK.length;
+  $("stage").textContent=ph==="trace"?"① 따라 쓰기":"② 안 보고 쓰기";
+  $("label").textContent=item.label;$("label").style.fontSize=item.label.length>10?"1.05rem":"";
+  $("sub").textContent=item.sub||"";
+  $("slots").innerHTML=chars.map((c,i)=>'<div class="slot '+(i<ci?"ok":i===ci?"cur":"")+'">'+
+    ((ph==="trace"||i<ci)?c:"?")+"</div>").join("");
+  mount()}
+function mount(){
+  const my=++token,ch=chars[ci],ph=phases[pi],pad=$("pad");
+  const size=Math.max(200,Math.min(300,document.body.clientWidth-8));
+  pad.innerHTML="";$("msg").textContent="";writer=null;$("bAnim").disabled=false;
+  const box=document.createElement("div");box.className="box";box.style.width=box.style.height=size+"px";
+  const ln=css("--line");
+  box.innerHTML='<svg width="'+size+'" height="'+size+'"><g stroke="'+ln+'" stroke-dasharray="4 5">'+
+   '<line x1="'+size/2+'" y1="0" x2="'+size/2+'" y2="'+size+'"/><line x1="0" y1="'+size/2+'" x2="'+size+'" y2="'+size/2+'"/></g></svg>'+
+   '<div id="tgt" style="width:'+size+'px;height:'+size+'px"></div>';
+  pad.appendChild(box);
+  if(!window.HanziWriter)return freeDraw(box,size,ch,ph);
+  writer=HanziWriter.create("tgt",ch,{width:size,height:size,padding:14,showCharacter:false,showOutline:ph==="trace",
+    strokeColor:css("--fg"),outlineColor:css("--out"),drawingColor:css("--pri"),highlightColor:css("--pri"),
+    drawingWidth:7,charDataLoader:loader,onLoadCharDataError:()=>{if(my===token)freeDraw(box,size,ch,ph)}});
+  writer.quiz({showHintAfterMisses:ph==="trace"?1:HINT_AFTER,highlightOnComplete:true,
+    onMistake:s=>{if(my!==token)return;
+      $("msg").textContent=ph==="trace"?"획의 방향과 순서를 확인해요":
+        (s.mistakesOnStroke>=HINT_AFTER?"힌트를 따라 써 보세요":"다시 떠올려 보세요 ("+s.mistakesOnStroke+"/"+HINT_AFTER+")")},
+    onComplete:s=>{if(my!==token)return;
+      if(ph==="recall"&&s.totalMistakes>=HINT_AFTER)hard=true;
+      $("msg").textContent=s.totalMistakes?"완성! (틀린 획 "+s.totalMistakes+"번)":"완성! 한 번에 썼어요 👏";
+      setTimeout(()=>{if(my===token)nextChar()},800)}})}
+function freeDraw(box,size,ch,ph){
+  writer=null;$("bAnim").disabled=true;
+  $("msg").textContent="이 글자는 필순 자료가 없어 자유롭게 써요";
+  $("tgt").remove();
+  const g=document.createElement("div");g.className="glyph";g.style.fontSize=size*.78+"px";g.textContent=ch;
+  g.style.visibility=ph==="trace"?"visible":"hidden";box.appendChild(g);
+  const cv=document.createElement("canvas");cv.width=cv.height=size;box.appendChild(cv);
+  const x=cv.getContext("2d");x.lineWidth=7;x.lineCap=x.lineJoin="round";x.strokeStyle=css("--pri");
+  let on=false;const p=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+  cv.onpointerdown=e=>{on=true;cv.setPointerCapture(e.pointerId);x.beginPath();x.moveTo(...p(e))};
+  cv.onpointermove=e=>{if(on){x.lineTo(...p(e));x.stroke()}};
+  cv.onpointerup=cv.onpointercancel=()=>{on=false};
+  const row=document.createElement("div");row.style.cssText="display:flex;gap:6px;margin-top:.5rem";
+  if(ph==="recall"){const s=document.createElement("button");s.textContent="정답 보기";
+    s.onclick=()=>{g.style.visibility="visible";hard=true};row.appendChild(s)}
+  const d=document.createElement("button");d.className="pri";d.textContent="썼어요";d.onclick=nextChar;row.appendChild(d);
+  $("pad").appendChild(row)}
+function nextChar(){
+  ci++;
+  if(ci>=chars.length){pi++;ci=0}
+  if(pi<phases.length)return render();
+  const idx=queue.shift();
+  if(hard){queue.splice(Math.min(3,queue.length),0,idx);again.add(idx)}else done++;
+  startItem()}
+function finish(){
+  token++;$("stage").textContent="";$("label").textContent="";$("sub").textContent="";$("slots").innerHTML="";
+  $("msg").textContent="";$("btns").style.display="none";$("prog").textContent="외운 것 "+done+" / "+DECK.length;
+  const re=[...again].map(i=>DECK[i].h).join(" · ");
+  $("pad").innerHTML='<div class="fin">🎉 모두 썼습니다!<br>'+(re?"다시 쓴 것: "+re+"<br>":"")+
+    '<button class="pri" id="bAll">처음부터 다시</button></div>';
+  $("bAll").onclick=reset}
+$("bAnim").onclick=()=>{
+  if(!writer)return;
+  const my=++token;if(phases[pi]==="recall")hard=true;
+  writer.cancelQuiz();$("msg").textContent="필순을 잘 보세요";
+  writer.animateCharacter({onComplete:()=>setTimeout(()=>{if(my===token)mount()},700)})};
+$("bRedo").onclick=()=>mount();
+$("bSkip").onclick=()=>{token++;queue.shift();done++;startItem()};
+if(DECK.length)reset();
+</script></body></html>"""
+
+
+def embed(html, height):
+    """HTML 조각을 iframe으로 넣는다. components.v1.html은 최신 Streamlit에서 제거 예정."""
+    if hasattr(st, "iframe"):
+        st.iframe(html, height=height)
+    else:
+        import streamlit.components.v1 as components
+        components.html(html, height=height)
+
+
+def tracing(units):
+    import json
+    c1, c2 = st.columns(2)
+    kind = c1.selectbox("쓸 내용", ["새 한자", "한자어·성어", "구절"], key="wr_kind")
+    how = c2.selectbox("단계", ["따라 쓰기 → 안 보고 쓰기", "따라 쓰기만", "안 보고 쓰기만"], key="wr_how")
+    deck = [{"h": f, "label": b, "sub": s} for f, b, s in build_deck(kind, units)]
+    if not deck:
+        st.info("선택한 단원에 해당 내용이 없습니다.")
+        return
+    try:
+        theme = st.context.theme.type or ""
+    except Exception:
+        theme = ""
+    mode = {"따라 쓰기 → 안 보고 쓰기": "both", "따라 쓰기만": "trace", "안 보고 쓰기만": "recall"}[how]
+    html = (WRITE_HTML.replace("__DECK__", json.dumps(deck, ensure_ascii=False).replace("</", "<\\/"))
+            .replace("__MODE__", mode).replace("__THEME__", theme))
+    embed(html, 640)
+    st.caption("안 보고 쓰기에서 한 글자에 3번 넘게 틀리거나 필순을 보면 조금 뒤에 다시 나옵니다. "
+               "필순은 중국 표준 자료라 교과서와 다른 글자가 있을 수 있습니다. 기록은 저장되지 않습니다.")
+
+
+def _later(queue):
+    """틀린 카드를 맨 뒤가 아니라 몇 장 뒤에 다시 넣는다."""
+    queue.insert(min(4, len(queue) - 1), queue.pop(0))
+
+
+def he_pairs(c):
+    if c.get("readings"):
+        return [(r["hun"], r["eum"]) for r in c["readings"]]
+    return [(h, e) for h in c["hun"] for e in c["eum"].split("/")]
+
+
+def check_he(c, text):
+    """(정답 여부, 음만 맞았는지). '뜰 정', '뜰정' 모두 받는다."""
+    t = text.replace(",", " ").split()
+    if not t:
+        return False, False
+    hun, eum = "".join(t[:-1]), t[-1]
+    if not hun and len(eum) > 1:
+        hun, eum = eum[:-1], eum[-1]
+    pairs = he_pairs(c)
+    return (any(h.replace(" ", "") == hun and e == eum for h, e in pairs),
+            any(e == eum for _, e in pairs))
+
+
+def typing(units):
+    deck = [c for c in E.CHARS if c["unit"] in units]
+    sig = tuple(sorted(units))
+    if ss.get("he", {}).get("sig") != sig:
+        order = list(range(len(deck)))
+        random.shuffle(order)
+        ss.he = {"sig": sig, "queue": order, "id": 0, "checked": False, "known": 0, "total": len(deck)}
+    h = ss.he
+    st.progress(h["known"] / h["total"], text=f"외운 한자 {h['known']} / {h['total']}")
+    if not h["queue"]:
+        st.success("모든 한자의 훈음을 썼습니다! 🎉")
+        if st.button("처음부터 다시", key="he_reset"):
+            ss.pop("he")
+            st.rerun()
+        return
+    c = deck[h["queue"][0]]
+    st.markdown(f"<div class='big' style='font-size:3.2rem'>{c['c']}</div>", unsafe_allow_html=True)
+    if not h["checked"]:
+        with st.form(f"he_form_{h['id']}", border=False):
+            ans = st.text_input("훈과 음을 쓰세요", placeholder="예: 뜰 정", key=f"he_in_{h['id']}")
+            if st.form_submit_button("확인", type="primary") and ans.strip():
+                h["ok"], h["eum_ok"] = check_he(c, ans)
+                h["ans"], h["checked"] = ans.strip(), True
+                st.rerun()
+        return
+    if h["ok"]:
+        st.success(f"정답입니다! **{c['he']}**")
+    else:
+        st.error(f"내 답: {esc(h['ans'])} → 정답: **{c['he']}**" + (" (음은 맞았어요)" if h["eum_ok"] else ""))
+    c1, c2 = st.columns(2)
+    nxt = c1.button("다음", key=f"he_next_{h['id']}", type="primary", **WIDE)
+    accept = not h["ok"] and c2.button("맞게 쓴 것으로 인정", key=f"he_acc_{h['id']}", **WIDE)
+    if nxt or accept:
+        if h["ok"] or accept:
+            h["queue"].pop(0)
+            h["known"] += 1
+        else:
+            _later(h["queue"])
+        h["id"] += 1
+        h["checked"] = False
+        st.rerun()
+
+
+def _han(s):
+    return [ch for ch in s if "㐀" <= ch <= "鿿"]
+
+
+def ordering(units):
+    deck = [(p["hanja"], p["reading"], p["meaning"] + (f" → {p['implication']}" if p.get("implication") else ""))
+            for p in E.PASSAGES if p["unit"] in units]
+    deck += [(w["h"], w["r"], w["m"] or "") for w in E.WORDS if w["unit"] in units and len(w["h"]) == 4]
+    if not deck:
+        st.info("선택한 단원에 구절·성어가 없습니다.")
+        return
+    sig = tuple(sorted(units))
+    if ss.get("od", {}).get("sig") != sig:
+        order = list(range(len(deck)))
+        random.shuffle(order)
+        ss.od = {"sig": sig, "queue": order, "known": 0, "total": len(deck), "cur": None, "tap": 0}
+    o = ss.od
+    st.progress(o["known"] / o["total"], text=f"외운 구절·성어 {o['known']} / {o['total']}")
+    if not o["queue"]:
+        st.success("모든 구절·성어를 맞췄습니다! 🎉")
+        if st.button("처음부터 다시", key="od_reset"):
+            ss.pop("od")
+            st.rerun()
+        return
+    hanja, reading, meaning = deck[o["queue"][0]]
+    chars = _han(hanja)
+    if o["cur"] != o["queue"][0]:
+        pool = list(range(len(chars)))
+        random.shuffle(pool)
+        o.update(cur=o["queue"][0], pool=pool, n=0, miss=0, shown=False, flash=False)
+    done = o["n"] >= len(chars)
+    with st.container(border=True):
+        if not meaning:
+            md(reading)
+        else:
+            md(meaning)
+            if done or st.toggle("독음 힌트", key=f"od_hint_{o['cur']}"):
+                st.caption(reading)
+    built = hanja if done else "".join(chars[:o["n"]]) + " ＿" * (len(chars) - o["n"])
+    st.markdown(f"<div class='big'>{built}</div>", unsafe_allow_html=True)
+    if not done:
+        if o["flash"]:
+            st.warning("다음 글자가 아니에요. 다시 골라 보세요.")
+            o["flash"] = False
+        pick = st.pills("다음 글자를 차례로 고르세요", o["pool"], format_func=lambda i: chars[i],
+                        key=f"od_p_{o['cur']}_{o['tap']}")
+        if pick is not None:
+            o["tap"] += 1
+            if chars[pick] == chars[o["n"]]:
+                o["pool"].remove(pick)
+                o["n"] += 1
+            else:
+                o["miss"] += 1
+                o["flash"] = True
+            st.rerun()
+        if st.button("정답 보기", key=f"od_show_{o['cur']}_{o['tap']}"):
+            o.update(n=len(chars), shown=True)
+            st.rerun()
+        return
+    clean = not o["shown"] and o["miss"] == 0
+    if clean:
+        st.success("한 번에 맞췄습니다!")
+    else:
+        st.info("정답을 봤으니 조금 뒤에 다시 나옵니다." if o["shown"] else f"{o['miss']}번 틀렸어요. 조금 뒤에 다시 나옵니다.")
+    if st.button("다음", key=f"od_next_{o['cur']}_{o['tap']}", type="primary"):
+        if clean:
+            o["queue"].pop(0)
+            o["known"] += 1
+        else:
+            _later(o["queue"])
+        o["cur"] = None
+        o["tap"] += 1
+        st.rerun()
+
+
+def memorize(units):
+    how = st.radio("연습 방식", ["따라 쓰기", "훈음 입력", "순서 맞추기"], horizontal=True, key="mem_how",
+                   label_visibility="collapsed")
+    {"따라 쓰기": tracing, "훈음 입력": typing, "순서 맞추기": ordering}[how](units)
+
+
 # ───────────────────────── 공부: 퀴즈 ─────────────────────────
 def drill(next_q, state_key, on_wrong=None, on_right=None):
     """한 문제씩 풀고 바로 해설을 보는 연습. next_q()는 다음 문제(없으면 None)."""
@@ -310,7 +618,7 @@ def add_wrong(q):
 
 
 def study():
-    mode = st.radio("공부 방법", ["단원 정리", "플래시카드", "유형별 퀴즈", "오답 다시 풀기"], horizontal=True,
+    mode = st.radio("공부 방법", ["단원 정리", "플래시카드", "쓰면서 외우기", "유형별 퀴즈", "오답 다시 풀기"], horizontal=True,
                     key="study_mode", label_visibility="collapsed")
     if mode == "단원 정리":
         no = st.selectbox("단원", E.UNIT_NOS, format_func=lambda n: f"{n}. {E.UNIT_TITLE[n]}", key="sum_unit")
@@ -343,6 +651,9 @@ def study():
     if mode == "플래시카드":
         flashcards(set(units))
         return
+    if mode == "쓰면서 외우기":
+        memorize(set(units))
+        return
     kinds = [k for c in cats for k in E.CATEGORIES[c]]
     sig = (tuple(units), tuple(cats))
     if ss.get("quiz_sig") != sig:
@@ -358,12 +669,10 @@ def my_records():
 
 def timer(t0):
     try:
-        import streamlit.components.v1 as components
-        components.html(f"""<div id="t" style="font:600 15px sans-serif;color:#7b4fbf;text-align:right"></div>
+        embed(f"""<div id="t" style="font:600 15px sans-serif;color:#7b4fbf;text-align:right"></div>
 <script>const t0={int(t0 * 1000)},lim={LIMIT_MIN * 60};function f(){{const r=lim-Math.floor((Date.now()-t0)/1000),
 a=Math.abs(r),m=String(Math.floor(a/60)).padStart(2,'0'),c=String(a%60).padStart(2,'0');
-document.getElementById('t').textContent=(r>=0?'⏱ 남은 시간 ':'⏰ 시간 초과 +')+m+':'+c;}}f();setInterval(f,1000);</script>""",
-                        height=26)
+document.getElementById('t').textContent=(r>=0?'⏱ 남은 시간 ':'⏰ 시간 초과 +')+m+':'+c;}}f();setInterval(f,1000);</script>""", 26)
     except Exception:
         st.caption(f"제한 시간 {LIMIT_MIN}분")
 
@@ -564,7 +873,7 @@ def about():
 - 87쪽 2번(한자가 아닌 것)은 15단원 내용이라 일반 지식으로 푼 답(대게)입니다.
 - 구절의 교훈·심화 문항의 일부 선택지는 교과서 풀이를 바탕으로 새로 만든 문장입니다.""")
     if st.button("응시자 바꾸기", key="switch"):
-        for k in ("name", "exam", "quiz", "fc", "redo", "wrong"):
+        for k in ("name", "exam", "quiz", "fc", "he", "od", "redo", "wrong"):
             ss.pop(k, None)
         st.query_params.clear()
         st.rerun()
